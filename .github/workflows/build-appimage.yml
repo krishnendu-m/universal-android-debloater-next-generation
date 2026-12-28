@@ -45,6 +45,8 @@ jobs:
     name: Build Vanilla x86_64 AppImage
     needs: meta
     runs-on: ubuntu-22.04
+    outputs:
+      bin_sha256: ${{ steps.verify.outputs.bin_sha256 }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -66,7 +68,7 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Cargo dependencies and build artifacts
+      - name: Cache Cargo dependencies and build artifacts (Vanilla only)
         uses: actions/cache@v4
         with:
           path: |
@@ -75,13 +77,26 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target
-          key: ${{ runner.os }}-appimage-vanilla-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-appimage-v2-vanilla-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-appimage-vanilla-
-            ${{ runner.os }}-appimage-
+            ${{ runner.os }}-appimage-v2-vanilla-
 
       - name: Build uad-gui (Vanilla, no-self-update)
-        run: cargo build --release --locked -p uad-gui --no-default-features --features wgpu,no-self-update,img
+        run: |
+          cargo clean --release -p uad-gui || true
+          cargo build --release --locked -p uad-gui --no-default-features --features wgpu,no-self-update,img
+
+      - name: Verify Vanilla binary is unpatched
+        id: verify
+        run: |
+          set -euo pipefail
+          if strings target/release/uad-ng | grep -qE "Caffeinated  v|\(Caffeinated\)"; then
+            echo "::error::Vanilla binary unexpectedly contains Caffeinated UI strings!" >&2
+            exit 1
+          fi
+          BIN_SHA=$(sha256sum target/release/uad-ng | awk '{print $1}')
+          echo "bin_sha256=${BIN_SHA}" >> "$GITHUB_OUTPUT"
+          echo "Vanilla binary SHA-256: ${BIN_SHA}"
 
       - name: Package Vanilla AppImage
         run: |
@@ -102,19 +117,14 @@ jobs:
     needs: meta
     runs-on: ubuntu-22.04
     continue-on-error: true
+    outputs:
+      bin_sha256: ${{ steps.verify.outputs.bin_sha256 }}
+      verified: ${{ steps.verify.outputs.verified }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           persist-credentials: false
-
-      - name: Apply Caffeinated (Liquid Glass) UI patch
-        run: |
-          chmod +x caffeinated/apply-caffeinated.sh
-          if ! ./caffeinated/apply-caffeinated.sh; then
-            echo "::warning title=Caffeinated patch needs update::caffeinated/liquid-glass.patch failed to apply cleanly against this upstream version. Vanilla AppImage will still be published."
-            exit 1
-          fi
 
       - name: Install Linux GUI build dependencies
         run: |
@@ -131,7 +141,7 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Cargo dependencies and build artifacts
+      - name: Cache Cargo dependencies and build artifacts (Caffeinated only)
         uses: actions/cache@v4
         with:
           path: |
@@ -140,13 +150,40 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target
-          key: ${{ runner.os }}-appimage-caffeinated-${{ hashFiles('**/Cargo.lock', 'caffeinated/liquid-glass.patch') }}
+          key: ${{ runner.os }}-appimage-v2-caffeinated-${{ hashFiles('**/Cargo.lock', 'caffeinated/liquid-glass.patch', 'caffeinated/icon.png') }}
           restore-keys: |
-            ${{ runner.os }}-appimage-caffeinated-
-            ${{ runner.os }}-appimage-
+            ${{ runner.os }}-appimage-v2-caffeinated-
+
+      - name: Apply Caffeinated (Liquid Glass) UI patch
+        run: |
+          chmod +x caffeinated/apply-caffeinated.sh
+          if ! ./caffeinated/apply-caffeinated.sh; then
+            echo "::error title=Caffeinated patch failed::caffeinated/liquid-glass.patch failed to apply cleanly against this upstream version. Vanilla AppImage will still be published."
+            exit 1
+          fi
 
       - name: Build uad-gui (Caffeinated, no-self-update)
-        run: cargo build --release --locked -p uad-gui --no-default-features --features wgpu,no-self-update,img
+        run: |
+          # Always recompile uad-gui after patching so a cached binary can never mask UI edits.
+          cargo clean --release -p uad-gui || true
+          cargo build --release --locked -p uad-gui --no-default-features --features wgpu,no-self-update,img
+
+      - name: Verify Caffeinated binary contains Liquid Glass UI
+        id: verify
+        run: |
+          set -euo pipefail
+          if ! strings target/release/uad-ng | grep -q "(Caffeinated)"; then
+            echo "::error::Built Caffeinated binary is missing '(Caffeinated)' marker string! Refusing to upload an unpatched binary." >&2
+            exit 1
+          fi
+          if ! strings target/release/uad-ng | grep -q "Caffeinated  v"; then
+            echo "::error::Built Caffeinated binary is missing 'Caffeinated  v' badge string! Refusing to upload an unpatched binary." >&2
+            exit 1
+          fi
+          BIN_SHA=$(sha256sum target/release/uad-ng | awk '{print $1}')
+          echo "bin_sha256=${BIN_SHA}" >> "$GITHUB_OUTPUT"
+          echo "verified=true" >> "$GITHUB_OUTPUT"
+          echo "Caffeinated binary SHA-256: ${BIN_SHA}"
 
       - name: Package Caffeinated AppImage
         run: |
@@ -177,31 +214,41 @@ jobs:
           merge-multiple: true
           path: dist
 
-      - name: Build release notes
+      - name: Verify distinct Vanilla & Caffeinated binaries and build release notes
         id: notes
         run: |
           set -euo pipefail
           VER="${{ needs.meta.outputs.version }}"
           TAG="${{ needs.meta.outputs.tag }}"
+          VANILLA_BIN_SHA="${{ needs.build-vanilla.outputs.bin_sha256 }}"
+          CAFF_BIN_SHA="${{ needs.build-caffeinated.outputs.bin_sha256 }}"
+          CAFF_VERIFIED="${{ needs.build-caffeinated.outputs.verified }}"
           ls -lh dist/
 
           cat > release-notes.md << EOF
           ### 📦 Linux \`x86_64\` AppImages (${TAG})
 
-          | Edition | File | Description |
-          | :--- | :--- | :--- |
-          | **Vanilla** | \`UAD-ng-${VER}-x86_64.AppImage\` | Untouched upstream UAD-ng GUI with bundled \`adb\` and self-update disabled. |
+          | Edition | File | Binary SHA-256 | Description |
+          | :--- | :--- | :--- | :--- |
+          | **Vanilla** | \`UAD-ng-${VER}-x86_64.AppImage\` | \`${VANILLA_BIN_SHA:0:16}…\` | Untouched upstream UAD-ng GUI with bundled \`adb\` and self-update disabled. |
           EOF
 
           if [[ -f "dist/UAD-ng-Caffeinated-${VER}-x86_64.AppImage" ]]; then
-            cat >> release-notes.md << EOF
-          | **☕ Caffeinated** | \`UAD-ng-Caffeinated-${VER}-x86_64.AppImage\` | Purely cosmetic **Liquid Glass** UI/UX edition (frosted translucent cards, specular borders, pill buttons). Identical ADB/debloat behavior to Vanilla. |
+            if [[ "$CAFF_VERIFIED" != "true" ]] || [[ -z "$CAFF_BIN_SHA" ]] || [[ "$VANILLA_BIN_SHA" == "$CAFF_BIN_SHA" ]]; then
+              echo "::error::Refusing to publish Caffeinated AppImage: binary was not verified distinct from Vanilla (vanilla=${VANILLA_BIN_SHA}, caffeinated=${CAFF_BIN_SHA})." >&2
+              rm -f "dist/UAD-ng-Caffeinated-${VER}-x86_64.AppImage" "dist/UAD-ng-Caffeinated-${VER}-x86_64.AppImage.sha256"
+            else
+              cat >> release-notes.md << EOF
+          | **☕ Caffeinated** | \`UAD-ng-Caffeinated-${VER}-x86_64.AppImage\` | \`${CAFF_BIN_SHA:0:16}…\` | Purely cosmetic **Liquid Glass** UI/UX edition (frosted translucent cards, specular borders, pill buttons). Identical ADB/debloat behavior to Vanilla. |
           EOF
-          else
+            fi
+          fi
+
+          if [[ ! -f "dist/UAD-ng-Caffeinated-${VER}-x86_64.AppImage" ]]; then
             cat >> release-notes.md << EOF
 
           > [!WARNING]
-          > **Caffeinated edition skipped for ${TAG}:** \`caffeinated/liquid-glass.patch\` did not apply or build cleanly on this upstream revision. The **Vanilla** AppImage is unaffected.
+          > **Caffeinated edition skipped for ${TAG}:** \`caffeinated/liquid-glass.patch\` did not apply, build, or pass binary verification on this upstream revision. The **Vanilla** AppImage is unaffected.
           EOF
           fi
 
