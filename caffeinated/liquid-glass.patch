@@ -1,0 +1,1596 @@
+diff --git a/crates/uad-gui/src/gui.rs b/crates/uad-gui/src/gui.rs
+index 60f07b9..3260c87 100644
+--- a/crates/uad-gui/src/gui.rs
++++ b/crates/uad-gui/src/gui.rs
+@@ -1,5 +1,3 @@
+-#[cfg(feature = "img")]
+-use crate::theme::OS_COLOR_SCHEME;
+ use crate::theme::Theme;
+ use crate::theme::string_to_theme;
+ use crate::views::about::{About as AboutView, Message as AboutMessage};
+@@ -8,8 +6,9 @@ use crate::views::list::{
+ };
+ use crate::views::settings::{Message as SettingsMessage, Settings as SettingsView};
+ use crate::widgets::navigation_menu::nav_menu;
++use crate::style;
+ use iced::font;
+-use iced::widget::column;
++use iced::widget::{column, container};
+ #[cfg(feature = "img")]
+ use iced::window::icon;
+ use iced::{Alignment, Element, Length, Settings, Task, window::Settings as Window};
+@@ -32,9 +31,9 @@ use uad_core::utils::NAME;
+ #[cfg(feature = "self-update")]
+ use uad_core::update::{BIN_NAME, download_update_to_temp_file, remove_file};
+ 
+-/// must match the basename of the desktop file in `resources/linux`.
++/// must match the basename of the desktop file in `caffeinated/`.
+ const APP_ID: &str =
+-    "io.github.universal_debloater_alliance.universal-android-debloater-next-generation";
++    "io.github.universal_debloater_alliance.universal-android-debloater-next-generation-caffeinated";
+ 
+ #[derive(Default, Debug, Clone)]
+ enum View {
+@@ -92,8 +91,8 @@ impl UadGui {
+     )]
+     fn title(&self) -> String {
+         self.selected_device.as_ref().map_or_else(
+-            || FULL_NAME.to_string(),
+-            |device| format!("{FULL_NAME} - {}", device.model),
++            || format!("{FULL_NAME} (Caffeinated)"),
++            |device| format!("{FULL_NAME} (Caffeinated) - {}", device.model),
+         )
+     }
+ 
+@@ -427,10 +426,18 @@ impl UadGui {
+                 .map(Message::SettingsAction),
+         };
+ 
+-        column![navigation_container, main_container]
+-            .width(Length::Fill)
+-            .align_x(Alignment::Center)
+-            .into()
++        container(
++            column![navigation_container, main_container]
++                .width(Length::Fill)
++                .height(Length::Fill)
++                .spacing(12)
++                .align_x(Alignment::Center),
++        )
++        .width(Length::Fill)
++        .height(Length::Fill)
++        .padding(14)
++        .style(style::Container::WindowCanvas)
++        .into()
+     }
+ 
+     fn theme(&self) -> Theme {
+@@ -441,15 +448,7 @@ impl UadGui {
+ impl UadGui {
+     pub fn start() -> iced::Result {
+         #[cfg(feature = "img")]
+-        let logo: &[u8] = match *OS_COLOR_SCHEME {
+-            // remember to keep `Unspecified` in sync with `src/theme`
+-            dark_light::Mode::Dark | dark_light::Mode::Unspecified => {
+-                include_bytes!("../../../resources/assets/logo-dark.png")
+-            }
+-            dark_light::Mode::Light => {
+-                include_bytes!("../../../resources/assets/logo-light.png")
+-            }
+-        };
++        let logo: &[u8] = include_bytes!("../../../caffeinated/icon.png");
+ 
+         iced::application(UadGui::new, UadGui::update, UadGui::view)
+             .title(UadGui::title)
+diff --git a/crates/uad-gui/src/helpers.rs b/crates/uad-gui/src/helpers.rs
+index 25c06f1..cb6c3a5 100644
+--- a/crates/uad-gui/src/helpers.rs
++++ b/crates/uad-gui/src/helpers.rs
+@@ -8,7 +8,7 @@ pub fn button_primary<'a, Message>(
+     content: impl Into<Element<'a, Message, Theme>>,
+ ) -> Button<'a, Message, Theme> {
+     iced::widget::button(content)
+-        .padding([5, 10])
++        .padding([7, 14])
+         .style(style::Button::Primary)
+ }
+ 
+diff --git a/crates/uad-gui/src/style.rs b/crates/uad-gui/src/style.rs
+index 905b286..fcf7178 100644
+--- a/crates/uad-gui/src/style.rs
++++ b/crates/uad-gui/src/style.rs
+@@ -4,15 +4,180 @@
+     clippy::wildcard_imports,
+     reason = "Iced style modules use PascalCase and &Theme; wildcard for local convenience"
+ )]
+-use crate::theme::{ColorPalette, Theme};
++use crate::theme::{ColorPalette, OS_COLOR_SCHEME, Theme};
++use iced::gradient::Linear;
+ use iced::widget::{
+     button, checkbox, container, overlay, pick_list, radio, scrollable, text, text_editor,
+     text_input,
+ };
+-use iced::{Background, Border, Color, Shadow};
++use iced::{Background, Border, Color, Gradient, Radians, Shadow, Vector, color};
++
++#[derive(Debug, Clone, Copy)]
++struct GlassTokens {
++    is_light: bool,
++    canvas_a: Color,
++    canvas_b: Color,
++    canvas_c: Color,
++    card_top: Color,
++    card_bottom: Color,
++    bar_top: Color,
++    bar_bottom: Color,
++    row_bg: Color,
++    row_hover: Color,
++    row_selected: Color,
++    input_bg: Color,
++    modal_bg: Color,
++    menu_bg: Color,
++    tooltip_bg: Color,
++    border_specular: Color,
++    border_subtle: Color,
++    shadow_soft: Shadow,
++    shadow_bar: Shadow,
++    shadow_modal: Shadow,
++    rule: Color,
++    scroller: Color,
++}
++
++fn glass_tokens(theme: &Theme) -> GlassTokens {
++    let resolved = match theme {
++        Theme::Auto => match *OS_COLOR_SCHEME {
++            dark_light::Mode::Light => Theme::Light,
++            dark_light::Mode::Dark | dark_light::Mode::Unspecified => Theme::Dark,
++        },
++        other => *other,
++    };
++
++    match resolved {
++        Theme::Light => GlassTokens {
++            is_light: true,
++            canvas_a: color!(0xDCE7FB),
++            canvas_b: color!(0xEDE6FA),
++            canvas_c: color!(0xD8F1F4),
++            card_top: Color::from_rgba8(255, 255, 255, 0.76),
++            card_bottom: Color::from_rgba8(248, 250, 255, 0.56),
++            bar_top: Color::from_rgba8(255, 255, 255, 0.84),
++            bar_bottom: Color::from_rgba8(244, 247, 255, 0.66),
++            row_bg: Color::from_rgba8(255, 255, 255, 0.58),
++            row_hover: Color::from_rgba8(124, 58, 237, 0.12),
++            row_selected: Color::from_rgba8(124, 58, 237, 0.18),
++            input_bg: Color::from_rgba8(255, 255, 255, 0.78),
++            modal_bg: Color::from_rgba8(252, 253, 255, 0.94),
++            menu_bg: Color::from_rgba8(252, 253, 255, 0.96),
++            tooltip_bg: Color::from_rgba8(15, 23, 42, 0.90),
++            border_specular: Color::from_rgba8(255, 255, 255, 0.92),
++            border_subtle: Color::from_rgba8(15, 23, 42, 0.10),
++            shadow_soft: Shadow {
++                color: Color::from_rgba8(30, 41, 59, 0.08),
++                offset: Vector::new(0.0, 6.0),
++                blur_radius: 20.0,
++            },
++            shadow_bar: Shadow {
++                color: Color::from_rgba8(30, 41, 59, 0.11),
++                offset: Vector::new(0.0, 8.0),
++                blur_radius: 24.0,
++            },
++            shadow_modal: Shadow {
++                color: Color::from_rgba8(15, 23, 42, 0.22),
++                offset: Vector::new(0.0, 18.0),
++                blur_radius: 42.0,
++            },
++            rule: Color::from_rgba8(15, 23, 42, 0.12),
++            scroller: Color::from_rgba8(71, 85, 105, 0.35),
++        },
++        Theme::Lupin => GlassTokens {
++            is_light: false,
++            canvas_a: color!(0x191433),
++            canvas_b: color!(0x2B1E4E),
++            canvas_c: color!(0x16243D),
++            card_top: Color::from_rgba8(230, 220, 255, 0.09),
++            card_bottom: Color::from_rgba8(28, 22, 54, 0.62),
++            bar_top: Color::from_rgba8(235, 225, 255, 0.12),
++            bar_bottom: Color::from_rgba8(34, 26, 62, 0.72),
++            row_bg: Color::from_rgba8(255, 255, 255, 0.055),
++            row_hover: Color::from_rgba8(167, 139, 250, 0.18),
++            row_selected: Color::from_rgba8(139, 92, 246, 0.28),
++            input_bg: Color::from_rgba8(18, 14, 38, 0.56),
++            modal_bg: Color::from_rgba8(26, 20, 48, 0.92),
++            menu_bg: Color::from_rgba8(24, 19, 44, 0.96),
++            tooltip_bg: Color::from_rgba8(16, 12, 32, 0.92),
++            border_specular: Color::from_rgba8(221, 214, 254, 0.22),
++            border_subtle: Color::from_rgba8(255, 255, 255, 0.10),
++            shadow_soft: Shadow {
++                color: Color::from_rgba8(4, 2, 14, 0.36),
++                offset: Vector::new(0.0, 8.0),
++                blur_radius: 22.0,
++            },
++            shadow_bar: Shadow {
++                color: Color::from_rgba8(4, 2, 14, 0.44),
++                offset: Vector::new(0.0, 10.0),
++                blur_radius: 26.0,
++            },
++            shadow_modal: Shadow {
++                color: Color::from_rgba8(0, 0, 0, 0.55),
++                offset: Vector::new(0.0, 20.0),
++                blur_radius: 48.0,
++            },
++            rule: Color::from_rgba8(221, 214, 254, 0.16),
++            scroller: Color::from_rgba8(196, 181, 253, 0.34),
++        },
++        _ => GlassTokens {
++            is_light: false,
++            canvas_a: color!(0x090D1C),
++            canvas_b: color!(0x19173A),
++            canvas_c: color!(0x0A1F2E),
++            card_top: Color::from_rgba8(255, 255, 255, 0.085),
++            card_bottom: Color::from_rgba8(15, 23, 42, 0.58),
++            bar_top: Color::from_rgba8(255, 255, 255, 0.115),
++            bar_bottom: Color::from_rgba8(17, 24, 46, 0.68),
++            row_bg: Color::from_rgba8(255, 255, 255, 0.055),
++            row_hover: Color::from_rgba8(139, 92, 246, 0.20),
++            row_selected: Color::from_rgba8(124, 58, 237, 0.30),
++            input_bg: Color::from_rgba8(9, 13, 28, 0.54),
++            modal_bg: Color::from_rgba8(15, 20, 38, 0.92),
++            menu_bg: Color::from_rgba8(15, 20, 38, 0.96),
++            tooltip_bg: Color::from_rgba8(9, 13, 26, 0.92),
++            border_specular: Color::from_rgba8(255, 255, 255, 0.18),
++            border_subtle: Color::from_rgba8(255, 255, 255, 0.09),
++            shadow_soft: Shadow {
++                color: Color::from_rgba8(0, 0, 0, 0.34),
++                offset: Vector::new(0.0, 8.0),
++                blur_radius: 22.0,
++            },
++            shadow_bar: Shadow {
++                color: Color::from_rgba8(0, 0, 0, 0.42),
++                offset: Vector::new(0.0, 10.0),
++                blur_radius: 28.0,
++            },
++            shadow_modal: Shadow {
++                color: Color::from_rgba8(0, 0, 0, 0.58),
++                offset: Vector::new(0.0, 20.0),
++                blur_radius: 48.0,
++            },
++            rule: Color::from_rgba8(255, 255, 255, 0.13),
++            scroller: Color::from_rgba8(148, 163, 184, 0.34),
++        },
++    }
++}
++
++fn linear_bg(angle: f32, top: Color, bottom: Color) -> Background {
++    Background::Gradient(Gradient::Linear(
++        Linear::new(Radians(angle))
++            .add_stop(0.0, top)
++            .add_stop(1.0, bottom),
++    ))
++}
++
++fn tri_linear_bg(angle: f32, a: Color, b: Color, c: Color) -> Background {
++    Background::Gradient(Gradient::Linear(
++        Linear::new(Radians(angle))
++            .add_stop(0.0, a)
++            .add_stop(0.52, b)
++            .add_stop(1.0, c),
++    ))
++}
+ 
+ // Implement theming catalogs for our custom `Theme` so generic widgets
+-// like `Button<'_, Message, Theme, Renderer>` compile under iced 0.13.
++// like `Button<'_, Message, Theme, Renderer>` compile under iced 0.14.
+ 
+ impl button::Catalog for Theme {
+     type Class<'a> = button::StyleFn<'a, Theme>;
+@@ -50,7 +215,7 @@ impl container::Catalog for Theme {
+     type Class<'a> = container::StyleFn<'a, Theme>;
+ 
+     fn default<'a>() -> <Self as container::Catalog>::Class<'a> {
+-        Box::new(|t: &Theme| Container::Background(t))
++        Box::new(|t: &Theme| Container::Invisible(t))
+     }
+ 
+     fn style(&self, class: &<Self as container::Catalog>::Class<'_>) -> container::Style {
+@@ -86,52 +251,51 @@ impl text::Catalog for Theme {
+     }
+ }
+ 
+-// Additional catalogs required by Iced 0.13 generic theming
+-
+ impl text_input::Catalog for Theme {
+     type Class<'a> = text_input::StyleFn<'a, Theme>;
+ 
+     fn default<'a>() -> <Self as text_input::Catalog>::Class<'a> {
+         Box::new(|t: &Theme, s: text_input::Status| {
+             let p = t.palette();
++            let g = glass_tokens(t);
+ 
+             let active = text_input::Style {
+-                background: Background::Color(p.base.foreground),
++                background: Background::Color(g.input_bg),
+                 border: Border {
+-                    color: p.base.foreground,
+-                    width: 0.0,
+-                    radius: 5.0.into(),
++                    color: g.border_subtle,
++                    width: 1.0,
++                    radius: 12.0.into(),
+                 },
+-                icon: p.normal.primary.scale_alpha(0.5),
+-                placeholder: p.normal.surface,
+-                value: p.bright.primary,
+-                selection: p.normal.primary,
++                icon: p.bright.primary.scale_alpha(0.75),
++                placeholder: p.normal.surface.scale_alpha(0.85),
++                value: p.bright.surface,
++                selection: p.normal.primary.scale_alpha(0.45),
+             };
+ 
+             let focused = text_input::Style {
+-                background: Background::Color(p.base.foreground),
++                background: Background::Color(g.input_bg),
+                 border: Border {
+-                    color: p.normal.primary.scale_alpha(0.5),
+-                    width: 1.0,
+-                    radius: 2.0.into(),
++                    color: p.bright.primary.scale_alpha(0.85),
++                    width: 1.5,
++                    radius: 12.0.into(),
+                 },
+-                icon: p.normal.primary.scale_alpha(0.5),
+-                placeholder: p.normal.surface,
+-                value: p.bright.primary,
+-                selection: p.normal.primary,
++                icon: p.bright.primary,
++                placeholder: p.normal.surface.scale_alpha(0.85),
++                value: p.bright.surface,
++                selection: p.normal.primary.scale_alpha(0.5),
+             };
+ 
+             let disabled = text_input::Style {
+-                background: Background::Color(p.base.background),
++                background: Background::Color(g.input_bg.scale_alpha(0.5)),
+                 border: Border {
+-                    color: p.base.foreground.scale_alpha(0.5),
++                    color: g.border_subtle.scale_alpha(0.5),
+                     width: 1.0,
+-                    radius: 2.0.into(),
++                    radius: 12.0.into(),
+                 },
+-                icon: p.base.foreground.scale_alpha(0.5),
+-                placeholder: p.normal.surface,
+-                value: p.bright.primary,
+-                selection: p.normal.primary,
++                icon: p.normal.surface.scale_alpha(0.4),
++                placeholder: p.normal.surface.scale_alpha(0.45),
++                value: p.normal.surface.scale_alpha(0.6),
++                selection: p.normal.primary.scale_alpha(0.3),
+             };
+ 
+             match s {
+@@ -157,19 +321,22 @@ impl pick_list::Catalog for Theme {
+     fn default<'a>() -> <Self as pick_list::Catalog>::Class<'a> {
+         Box::new(|t: &Theme, s: pick_list::Status| {
+             let p = t.palette();
+-            let border_color = match s {
+-                pick_list::Status::Hovered => p.normal.primary,
+-                _ => p.normal.primary.scale_alpha(0.5),
++            let g = glass_tokens(t);
++            let (bg, border_color) = match s {
++                pick_list::Status::Hovered | pick_list::Status::Opened { .. } => {
++                    (p.normal.primary.scale_alpha(0.18), p.bright.primary.scale_alpha(0.72))
++                }
++                _ => (g.input_bg, g.border_subtle),
+             };
+             pick_list::Style {
+                 text_color: p.bright.surface,
+-                placeholder_color: p.bright.surface,
+-                handle_color: p.bright.surface,
+-                background: Background::Color(p.base.background),
++                placeholder_color: p.normal.surface,
++                handle_color: p.bright.primary,
++                background: Background::Color(bg),
+                 border: Border {
+                     color: border_color,
+                     width: 1.0,
+-                    radius: 2.0.into(),
++                    radius: 12.0.into(),
+                 },
+             }
+         })
+@@ -190,17 +357,22 @@ impl overlay::menu::Catalog for Theme {
+     fn default<'a>() -> <Self as overlay::menu::Catalog>::Class<'a> {
+         Box::new(|t: &Theme| {
+             let p = t.palette();
++            let g = glass_tokens(t);
+             overlay::menu::Style {
+                 text_color: p.bright.surface,
+-                background: p.base.background.into(),
++                background: g.menu_bg.into(),
+                 border: Border {
+-                    color: p.base.background,
++                    color: g.border_specular,
+                     width: 1.0,
+-                    radius: 2.0.into(),
++                    radius: 12.0.into(),
+                 },
+-                selected_text_color: p.bright.surface,
+-                selected_background: p.normal.primary.into(),
+-                shadow: Shadow::default(),
++                selected_text_color: if g.is_light {
++                    Color::WHITE
++                } else {
++                    p.bright.surface
++                },
++                selected_background: p.normal.primary.scale_alpha(0.85).into(),
++                shadow: g.shadow_modal,
+             }
+         })
+     }
+@@ -216,18 +388,21 @@ impl radio::Catalog for Theme {
+     fn default<'a>() -> <Self as radio::Catalog>::Class<'a> {
+         Box::new(|t: &Theme, s: radio::Status| {
+             let p = t.palette();
++            let g = glass_tokens(t);
+             let active = radio::Style {
+-                background: Color::TRANSPARENT.into(),
++                background: g.row_bg.into(),
+                 dot_color: p.bright.primary,
+-                border_width: 1.0,
+-                border_color: p.bright.primary,
+-                text_color: None,
++                border_width: 1.5,
++                border_color: p.bright.primary.scale_alpha(0.82),
++                text_color: Some(p.bright.surface),
+             };
+ 
+             match s {
+                 radio::Status::Active { .. } => active,
+                 radio::Status::Hovered { .. } => radio::Style {
++                    background: p.normal.primary.scale_alpha(0.20).into(),
+                     border_width: 2.0,
++                    border_color: p.bright.primary,
+                     ..active
+                 },
+             }
+@@ -250,7 +425,7 @@ impl text_editor::Catalog for Theme {
+         Box::new(|t: &Theme, _s: text_editor::Status| {
+             let p = t.palette();
+             text_editor::Style {
+-                background: Background::Color(p.base.foreground),
++                background: Background::Color(Color::TRANSPARENT),
+                 border: Border {
+                     color: Color::TRANSPARENT,
+                     width: 0.0,
+@@ -258,10 +433,7 @@ impl text_editor::Catalog for Theme {
+                 },
+                 placeholder: p.normal.surface,
+                 value: p.bright.surface,
+-                selection: Color {
+-                    a: 0.3,
+-                    ..p.normal.primary
+-                },
++                selection: p.normal.primary.scale_alpha(0.35),
+             }
+         })
+     }
+@@ -275,15 +447,14 @@ impl text_editor::Catalog for Theme {
+     }
+ }
+ 
+-// Rule styling for custom Theme (needed by vertical_rule)
+ impl iced::widget::rule::Catalog for Theme {
+     type Class<'a> = iced::widget::rule::StyleFn<'a, Theme>;
+ 
+     fn default<'a>() -> <Self as iced::widget::rule::Catalog>::Class<'a> {
+         Box::new(|t: &Theme| {
+-            let p = t.palette();
++            let g = glass_tokens(t);
+             iced::widget::rule::Style {
+-                color: p.bright.surface,
++                color: g.rule,
+                 radius: 2.0.into(),
+                 fill_mode: iced::widget::rule::FillMode::Full,
+                 snap: true,
+@@ -309,15 +480,50 @@ pub mod Container {
+     }
+ 
+     #[must_use]
+-    pub fn Frame(theme: &Theme) -> container::Style {
++    pub fn WindowCanvas(theme: &Theme) -> container::Style {
+         let p = theme.palette();
++        let g = glass_tokens(theme);
+         container::Style {
+-            background: Some(Background::Color(p.base.foreground)),
++            background: Some(tri_linear_bg(2.35, g.canvas_a, g.canvas_b, g.canvas_c)),
++            text_color: Some(p.bright.surface),
++            border: Border::default(),
++            shadow: Shadow::default(),
++            snap: true,
++        }
++    }
++
++    #[must_use]
++    pub fn GlassBar(theme: &Theme) -> container::Style {
++        let p = theme.palette();
++        let g = glass_tokens(theme);
++        container::Style {
++            background: Some(linear_bg(2.9, g.bar_top, g.bar_bottom)),
+             text_color: Some(p.bright.surface),
+             border: Border {
+-                color: Color::TRANSPARENT,
+-                width: 0.0,
+-                radius: 5.0.into(),
++                color: g.border_specular,
++                width: 1.0,
++                radius: 18.0.into(),
++            },
++            shadow: g.shadow_bar,
++            snap: true,
++        }
++    }
++
++    #[must_use]
++    pub fn Badge(theme: &Theme) -> container::Style {
++        let p = theme.palette();
++        let g = glass_tokens(theme);
++        container::Style {
++            background: Some(Background::Color(p.normal.primary.scale_alpha(if g.is_light {
++                0.14
++            } else {
++                0.24
++            }))),
++            text_color: Some(p.bright.primary),
++            border: Border {
++                color: p.bright.primary.scale_alpha(0.45),
++                width: 1.0,
++                radius: 999.0.into(),
+             },
+             shadow: Shadow::default(),
+             snap: true,
+@@ -325,53 +531,81 @@ pub mod Container {
+     }
+ 
+     #[must_use]
+-    pub fn BorderedFrame(theme: &Theme) -> container::Style {
++    pub fn Frame(theme: &Theme) -> container::Style {
+         let p = theme.palette();
++        let g = glass_tokens(theme);
+         container::Style {
+-            background: Some(Background::Color(p.base.foreground)),
++            background: Some(linear_bg(2.65, g.card_top, g.card_bottom)),
+             text_color: Some(p.bright.surface),
+             border: Border {
+-                color: p.normal.error,
++                color: g.border_specular,
+                 width: 1.0,
+-                radius: 5.0.into(),
++                radius: 16.0.into(),
+             },
+-            shadow: Shadow::default(),
++            shadow: g.shadow_soft,
+             snap: true,
+         }
+     }
+ 
+-    #[allow(dead_code, reason = "Currently unused in some views")]
+     #[must_use]
+-    pub fn Tooltip(theme: &Theme) -> container::Style {
++    pub fn BorderedFrame(theme: &Theme) -> container::Style {
+         let p = theme.palette();
++        let g = glass_tokens(theme);
+         container::Style {
+-            background: Some(Background::Color(p.base.foreground)),
++            background: Some(linear_bg(
++                2.65,
++                p.normal.error.scale_alpha(if g.is_light { 0.11 } else { 0.18 }),
++                g.card_bottom,
++            )),
+             text_color: Some(p.bright.surface),
+             border: Border {
+-                color: p.normal.primary,
++                color: p.bright.error.scale_alpha(0.62),
+                 width: 1.0,
+-                radius: 8.0.into(),
++                radius: 16.0.into(),
+             },
+-            shadow: Shadow::default(),
++            shadow: g.shadow_soft,
+             snap: true,
+         }
+     }
+ 
+     #[must_use]
+-    pub fn Background(theme: &Theme) -> container::Style {
++    pub fn ModalGlass(theme: &Theme) -> container::Style {
+         let p = theme.palette();
++        let g = glass_tokens(theme);
+         container::Style {
+-            background: Some(Background::Color(p.base.background)),
++            background: Some(Background::Color(g.modal_bg)),
+             text_color: Some(p.bright.surface),
+             border: Border {
+-                color: Color::TRANSPARENT,
+-                width: 0.0,
+-                radius: 5.0.into(),
++                color: g.border_specular,
++                width: 1.0,
++                radius: 22.0.into(),
+             },
+-            shadow: Shadow::default(),
++            shadow: g.shadow_modal,
++            snap: true,
++        }
++    }
++
++    #[allow(dead_code, reason = "Currently unused in some views")]
++    #[must_use]
++    pub fn Tooltip(theme: &Theme) -> container::Style {
++        let g = glass_tokens(theme);
++        container::Style {
++            background: Some(Background::Color(g.tooltip_bg)),
++            text_color: Some(color!(0xF8FAFC)),
++            border: Border {
++                color: Color::from_rgba8(255, 255, 255, 0.22),
++                width: 1.0,
++                radius: 12.0.into(),
++            },
++            shadow: g.shadow_soft,
+             snap: true,
+         }
+     }
++
++    #[must_use]
++    pub fn Background(theme: &Theme) -> container::Style {
++        ModalGlass(theme)
++    }
+ }
+ 
+ pub mod Button {
+@@ -388,7 +622,7 @@ pub mod Button {
+             border: Border {
+                 color: border_color,
+                 width: 1.0,
+-                radius: 2.0.into(),
++                radius: 999.0.into(),
+             },
+             shadow: Shadow::default(),
+             snap: true,
+@@ -398,11 +632,25 @@ pub mod Button {
+     #[must_use]
+     pub fn Primary(theme: &Theme, status: button::Status) -> button::Style {
+         let p = theme.palette();
+-        let mut style = style_active_hover_disabled(p.bright.primary, p.bright.primary, status);
+-        if matches!(status, button::Status::Active | button::Status::Pressed) {
+-            style.background = Some(Background::Color(p.base.foreground));
+-        }
+-        style
++        let g = glass_tokens(theme);
++        let fill = if g.is_light {
++            p.normal.primary.scale_alpha(0.14)
++        } else {
++            p.normal.primary.scale_alpha(0.24)
++        };
++        let fill_hover = if g.is_light {
++            p.normal.primary.scale_alpha(0.26)
++        } else {
++            p.normal.primary.scale_alpha(0.42)
++        };
++        pill_glass(
++            p.bright.primary,
++            fill,
++            fill_hover,
++            p.bright.primary,
++            status,
++            g.shadow_soft,
++        )
+     }
+ 
+     #[allow(
+@@ -417,25 +665,33 @@ pub mod Button {
+     #[must_use]
+     pub fn RestorePackage(theme: &Theme, status: button::Status) -> button::Style {
+         let p = theme.palette();
+-        let mut style = style_active_hover_disabled(p.bright.secondary, p.bright.secondary, status);
+-        if matches!(status, button::Status::Active | button::Status::Pressed) {
+-            style.background = Some(Background::Color(p.base.foreground));
+-        }
+-        if matches!(status, button::Status::Disabled) {
+-            style.background = Some(Background::Color(p.normal.primary.scale_alpha(0.05)));
+-            style.text_color = p.bright.primary;
+-        }
+-        style
++        let g = glass_tokens(theme);
++        let fill = p.normal.secondary.scale_alpha(if g.is_light { 0.14 } else { 0.20 });
++        let fill_hover = p.normal.secondary.scale_alpha(if g.is_light { 0.26 } else { 0.36 });
++        pill_glass(
++            p.bright.secondary,
++            fill,
++            fill_hover,
++            p.bright.secondary,
++            status,
++            g.shadow_soft,
++        )
+     }
+ 
+     #[must_use]
+     pub fn UninstallPackage(theme: &Theme, status: button::Status) -> button::Style {
+         let p = theme.palette();
+-        let mut style = style_active_hover_disabled(p.bright.error, p.bright.error, status);
+-        if matches!(status, button::Status::Active | button::Status::Pressed) {
+-            style.background = Some(Background::Color(p.base.foreground));
+-        }
+-        style
++        let g = glass_tokens(theme);
++        let fill = p.normal.error.scale_alpha(if g.is_light { 0.12 } else { 0.20 });
++        let fill_hover = p.normal.error.scale_alpha(if g.is_light { 0.24 } else { 0.36 });
++        pill_glass(
++            p.bright.error,
++            fill,
++            fill_hover,
++            p.bright.error,
++            status,
++            g.shadow_soft,
++        )
+     }
+ 
+     #[allow(
+@@ -450,25 +706,37 @@ pub mod Button {
+     #[must_use]
+     pub fn NormalPackage(theme: &Theme, status: button::Status) -> button::Style {
+         let p = theme.palette();
++        let g = glass_tokens(theme);
+         match status {
+             button::Status::Hovered => button::Style {
+-                background: Some(Background::Color(p.normal.primary.scale_alpha(0.25))),
++                background: Some(Background::Color(g.row_hover)),
+                 text_color: p.bright.surface,
+                 border: Border {
+-                    color: p.base.background,
+-                    width: 0.0,
+-                    radius: 5.0.into(),
++                    color: p.bright.primary.scale_alpha(0.45),
++                    width: 1.0,
++                    radius: 12.0.into(),
++                },
++                shadow: g.shadow_soft,
++                snap: true,
++            },
++            button::Status::Pressed => button::Style {
++                background: Some(Background::Color(g.row_selected)),
++                text_color: p.bright.surface,
++                border: Border {
++                    color: p.bright.primary.scale_alpha(0.65),
++                    width: 1.0,
++                    radius: 12.0.into(),
+                 },
+                 shadow: Shadow::default(),
+                 snap: true,
+             },
+             _ => button::Style {
+-                background: Some(Background::Color(p.base.foreground)),
++                background: Some(Background::Color(g.row_bg)),
+                 text_color: p.bright.surface,
+                 border: Border {
+-                    color: p.base.background,
+-                    width: 0.0,
+-                    radius: 5.0.into(),
++                    color: g.border_subtle,
++                    width: 1.0,
++                    radius: 12.0.into(),
+                 },
+                 shadow: Shadow::default(),
+                 snap: true,
+@@ -479,15 +747,20 @@ pub mod Button {
+     #[must_use]
+     pub fn SelectedPackage(theme: &Theme, _status: button::Status) -> button::Style {
+         let p = theme.palette();
++        let g = glass_tokens(theme);
+         button::Style {
+-            background: Some(Background::Color(p.normal.primary.scale_alpha(0.25))),
++            background: Some(Background::Color(g.row_selected)),
+             text_color: p.bright.primary,
+             border: Border {
+-                color: p.normal.primary,
+-                width: 0.0,
+-                radius: 5.0.into(),
++                color: p.bright.primary.scale_alpha(0.72),
++                width: 1.0,
++                radius: 12.0.into(),
++            },
++            shadow: Shadow {
++                color: p.normal.primary.scale_alpha(0.22),
++                offset: Vector::new(0.0, 4.0),
++                blur_radius: 14.0,
+             },
+-            shadow: Shadow::default(),
+             snap: true,
+         }
+     }
+@@ -501,48 +774,65 @@ pub mod Button {
+             border: Border {
+                 color: Color::TRANSPARENT,
+                 width: 0.0,
+-                radius: 5.0.into(),
++                radius: 999.0.into(),
+             },
+             shadow: Shadow::default(),
+             snap: true,
+         }
+     }
+ 
+-    fn style_active_hover_disabled(
+-        main: Color,
++    fn pill_glass(
++        accent: Color,
++        fill: Color,
++        fill_hover: Color,
+         text: Color,
+         status: button::Status,
++        hover_shadow: Shadow,
+     ) -> button::Style {
+         match status {
+-            button::Status::Active | button::Status::Pressed => button::Style {
+-                background: Some(Background::Color(main)),
++            button::Status::Active => button::Style {
++                background: Some(Background::Color(fill)),
+                 text_color: text,
+                 border: Border {
+-                    color: Color { a: 0.5, ..main },
++                    color: accent.scale_alpha(0.55),
+                     width: 1.0,
+-                    radius: 2.0.into(),
++                    radius: 999.0.into(),
+                 },
+                 shadow: Shadow::default(),
+                 snap: true,
+             },
+             button::Status::Hovered => button::Style {
+-                background: Some(Background::Color(Color { a: 0.25, ..main })),
++                background: Some(Background::Color(fill_hover)),
++                text_color: text,
++                border: Border {
++                    color: accent.scale_alpha(0.92),
++                    width: 1.0,
++                    radius: 999.0.into(),
++                },
++                shadow: Shadow {
++                    color: accent.scale_alpha(0.24),
++                    ..hover_shadow
++                },
++                snap: true,
++            },
++            button::Status::Pressed => button::Style {
++                background: Some(Background::Color(accent.scale_alpha(0.32))),
+                 text_color: text,
+                 border: Border {
+-                    color: Color { a: 0.5, ..main },
++                    color: accent,
+                     width: 1.0,
+-                    radius: 2.0.into(),
++                    radius: 999.0.into(),
+                 },
+                 shadow: Shadow::default(),
+                 snap: true,
+             },
+             button::Status::Disabled => button::Style {
+-                background: Some(Background::Color(Color { a: 0.05, ..main })),
+-                text_color: Color { a: 0.5, ..text },
++                background: Some(Background::Color(accent.scale_alpha(0.05))),
++                text_color: text.scale_alpha(0.45),
+                 border: Border {
+-                    color: Color { a: 0.5, ..main },
++                    color: accent.scale_alpha(0.22),
+                     width: 1.0,
+-                    radius: 2.0.into(),
++                    radius: 999.0.into(),
+                 },
+                 shadow: Shadow::default(),
+                 snap: true,
+@@ -554,36 +844,35 @@ pub mod Button {
+ pub mod Scrollable {
+     use super::*;
+ 
+-    #[allow(dead_code, reason = "Kept for future custom rails variations")]
+     fn rails(scroller_color: Color) -> (scrollable::Rail, scrollable::Rail) {
+         let rail = scrollable::Rail {
+             background: Some(Background::Color(Color::TRANSPARENT)),
+             border: Border {
+                 color: Color::TRANSPARENT,
+                 width: 0.0,
+-                radius: 5.0.into(),
++                radius: 999.0.into(),
+             },
+             scroller: scrollable::Scroller {
+                 background: Background::Color(scroller_color),
+                 border: Border {
+                     color: Color::TRANSPARENT,
+-                    width: 1.0,
+-                    radius: 5.0.into(),
++                    width: 0.0,
++                    radius: 999.0.into(),
+                 },
+             },
+         };
+         (rail, rail)
+     }
+ 
+-    fn autoscroll(p: ColorPalette) -> scrollable::AutoScroll {
++    fn autoscroll(p: ColorPalette, g: GlassTokens) -> scrollable::AutoScroll {
+         scrollable::AutoScroll {
+-            background: Background::Color(p.base.background.scale_alpha(0.05)),
++            background: Background::Color(g.modal_bg),
+             border: Border {
+-                color: Color::TRANSPARENT,
+-                width: 0.0,
+-                radius: 5.0.into(),
++                color: g.border_specular,
++                width: 1.0,
++                radius: 999.0.into(),
+             },
+-            shadow: Shadow::default(),
++            shadow: g.shadow_soft,
+             icon: p.bright.surface,
+         }
+     }
+@@ -591,26 +880,28 @@ pub mod Scrollable {
+     #[must_use]
+     pub fn Description(theme: &Theme, _status: scrollable::Status) -> scrollable::Style {
+         let p = theme.palette();
+-        let (v, h) = rails(p.normal.surface);
++        let g = glass_tokens(theme);
++        let (v, h) = rails(g.scroller);
+         scrollable::Style {
+             container: container::Style::default(),
+             vertical_rail: v,
+             horizontal_rail: h,
+             gap: Some(Background::Color(Color::TRANSPARENT)),
+-            auto_scroll: autoscroll(p),
++            auto_scroll: autoscroll(p, g),
+         }
+     }
+ 
+     #[must_use]
+     pub fn Packages(theme: &Theme, _status: scrollable::Status) -> scrollable::Style {
+         let p = theme.palette();
+-        let (v, h) = rails(p.base.foreground);
++        let g = glass_tokens(theme);
++        let (v, h) = rails(g.scroller);
+         scrollable::Style {
+             container: container::Style::default(),
+             vertical_rail: v,
+             horizontal_rail: h,
+             gap: Some(Background::Color(Color::TRANSPARENT)),
+-            auto_scroll: autoscroll(p),
++            auto_scroll: autoscroll(p, g),
+         }
+     }
+ }
+@@ -621,13 +912,14 @@ pub mod CheckBox {
+     #[must_use]
+     pub fn PackageEnabled(theme: &Theme, _status: checkbox::Status) -> checkbox::Style {
+         let p = theme.palette();
++        let g = glass_tokens(theme);
+         checkbox::Style {
+-            background: Background::Color(p.base.background),
++            background: Background::Color(g.input_bg),
+             icon_color: p.bright.primary,
+             border: Border {
+-                color: p.base.background,
+-                width: 1.0,
+-                radius: 5.0.into(),
++                color: p.bright.primary.scale_alpha(0.60),
++                width: 1.25,
++                radius: 6.0.into(),
+             },
+             text_color: Some(p.bright.surface),
+         }
+@@ -636,28 +928,30 @@ pub mod CheckBox {
+     #[must_use]
+     pub fn PackageDisabled(theme: &Theme, _status: checkbox::Status) -> checkbox::Style {
+         let p = theme.palette();
++        let g = glass_tokens(theme);
+         checkbox::Style {
+-            background: Background::Color(p.base.background.scale_alpha(0.55)),
+-            icon_color: p.bright.primary,
++            background: Background::Color(g.input_bg.scale_alpha(0.45)),
++            icon_color: p.normal.primary.scale_alpha(0.55),
+             border: Border {
+-                color: p.normal.primary,
++                color: p.normal.primary.scale_alpha(0.45),
+                 width: 1.0,
+-                radius: 5.0.into(),
++                radius: 6.0.into(),
+             },
+-            text_color: Some(p.normal.primary),
++            text_color: Some(p.normal.surface),
+         }
+     }
+ 
+     #[must_use]
+     pub fn SettingsEnabled(theme: &Theme, _status: checkbox::Status) -> checkbox::Style {
+         let p = theme.palette();
++        let g = glass_tokens(theme);
+         checkbox::Style {
+-            background: Background::Color(p.base.background),
++            background: Background::Color(g.input_bg),
+             icon_color: p.bright.primary,
+             border: Border {
+-                color: p.bright.primary,
+-                width: 1.0,
+-                radius: 5.0.into(),
++                color: p.bright.primary.scale_alpha(0.75),
++                width: 1.25,
++                radius: 6.0.into(),
+             },
+             text_color: Some(p.bright.surface),
+         }
+@@ -666,15 +960,16 @@ pub mod CheckBox {
+     #[must_use]
+     pub fn SettingsDisabled(theme: &Theme, _status: checkbox::Status) -> checkbox::Style {
+         let p = theme.palette();
++        let g = glass_tokens(theme);
+         checkbox::Style {
+-            background: Background::Color(p.base.foreground),
+-            icon_color: p.bright.primary,
++            background: Background::Color(g.input_bg.scale_alpha(0.45)),
++            icon_color: p.normal.surface,
+             border: Border {
+-                color: p.normal.primary,
++                color: g.border_subtle,
+                 width: 1.0,
+-                radius: 5.0.into(),
++                radius: 6.0.into(),
+             },
+-            text_color: Some(p.bright.surface),
++            text_color: Some(p.normal.surface),
+         }
+     }
+ }
+@@ -684,8 +979,10 @@ pub mod Text {
+ 
+     #[must_use]
+     pub fn Default(theme: &Theme) -> text::Style {
+-        let _ = theme;
+-        text::Style::default()
++        let p = theme.palette();
++        text::Style {
++            color: Some(p.bright.surface),
++        }
+     }
+ 
+     #[must_use]
+@@ -734,9 +1031,6 @@ mod tests {
+         assert_ne!(palette.normal.primary, Color::BLACK);
+         assert_ne!(palette.normal.surface, Color::BLACK);
+         assert_ne!(palette.bright.primary, Color::BLACK);
+-        // if `LIGHT` then this can be `BLACK`
+-        // https://github.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation/pull/730#issuecomment-2525405134
+-        //assert_ne!(palette.bright.surface, Color::BLACK);
+         assert_ne!(palette.normal.error, Color::BLACK);
+         assert_ne!(palette.bright.error, Color::BLACK);
+     }
+diff --git a/crates/uad-gui/src/theme.rs b/crates/uad-gui/src/theme.rs
+index e18a428..50fe667 100644
+--- a/crates/uad-gui/src/theme.rs
++++ b/crates/uad-gui/src/theme.rs
+@@ -71,56 +71,56 @@ impl Theme {
+     pub fn palette(self) -> ColorPalette {
+         const DARK: ColorPalette = ColorPalette {
+             base: BaseColors {
+-                background: color!(0x111111),
+-                foreground: color!(0x1C1C1C),
++                background: color!(0x0B1020),
++                foreground: color!(0x182136),
+             },
+             normal: NormalColors {
+-                primary: color!(0x5E4266),
+-                secondary: color!(0x386E50),
+-                surface: color!(0x828282),
+-                error: color!(0x992B2B),
++                primary: color!(0x7C3AED),
++                secondary: color!(0x10B981),
++                surface: color!(0x94A3B8),
++                error: color!(0xE11D48),
+             },
+             bright: BrightColors {
+-                primary: color!(0xBA84FC),
+-                secondary: color!(0x49EB7A),
+-                surface: color!(0xE0E0E0),
+-                error: color!(0xC13047),
++                primary: color!(0xC4B5FD),
++                secondary: color!(0x34D399),
++                surface: color!(0xF1F5F9),
++                error: color!(0xFB7185),
+             },
+         };
+         const LIGHT: ColorPalette = ColorPalette {
+             base: BaseColors {
+-                background: color!(0xEEEEEE),
+-                foreground: color!(0xE0E0E0),
++                background: color!(0xE8EEF8),
++                foreground: color!(0xFFFFFF),
+             },
+             normal: NormalColors {
+-                primary: color!(0x818181),
+-                secondary: color!(0xF9D659),
+-                surface: color!(0x818181),
+-                error: color!(0x992B2B),
++                primary: color!(0x7C3AED),
++                secondary: color!(0x0D9488),
++                surface: color!(0x475569),
++                error: color!(0xBE123C),
+             },
+             bright: BrightColors {
+-                primary: color!(0x673AB7),
+-                secondary: color!(0x3797A4),
+-                surface: color!(0x000000),
+-                error: color!(0xC13047),
++                primary: color!(0x6D28D9),
++                secondary: color!(0x059669),
++                surface: color!(0x0F172A),
++                error: color!(0xE11D48),
+             },
+         };
+         const LUPIN: ColorPalette = ColorPalette {
+             base: BaseColors {
+-                background: color!(0x282A36),
+-                foreground: color!(0x353746),
++                background: color!(0x17162B),
++                foreground: color!(0x262344),
+             },
+             normal: NormalColors {
+-                primary: color!(0x58406F),
+-                secondary: color!(0x386E50),
+-                surface: color!(0xA2A4A3),
+-                error: color!(0xA13034),
++                primary: color!(0x8B5CF6),
++                secondary: color!(0x10B981),
++                surface: color!(0xA5B4FC),
++                error: color!(0xE11D48),
+             },
+             bright: BrightColors {
+-                primary: color!(0xBD94F9),
+-                secondary: color!(0x49EB7A),
+-                surface: color!(0xF4F8F3),
+-                error: color!(0xE63E6D),
++                primary: color!(0xDDD6FE),
++                secondary: color!(0x4ADE80),
++                surface: color!(0xF5F3FF),
++                error: color!(0xFB7185),
+             },
+         };
+         match self {
+diff --git a/crates/uad-gui/src/views/about.rs b/crates/uad-gui/src/views/about.rs
+index 42cb723..295318f 100644
+--- a/crates/uad-gui/src/views/about.rs
++++ b/crates/uad-gui/src/views/about.rs
+@@ -39,14 +39,24 @@ impl About {
+         reason = "Trait-like shape required by GUI architecture"
+     )]
+     pub fn view(&self, update_state: &UpdateState) -> Element<'_, Message, Theme, Renderer> {
+-        let about_text = text(format!(
+-            "{FULL_NAME} ({NAME}) is a free and open-source community project \naiming at simplifying the removal of pre-installed apps on any Android device."
+-        ));
++        let edition_badge = container(text("CAFFEINATED  •  LIQUID GLASS UI").size(12))
++            .padding([5, 14])
++            .style(style::Container::Badge);
+ 
+-        let descr_container = container(about_text)
+-            .width(Length::Fill)
+-            .padding(25)
+-            .style(style::Container::Frame);
++        let about_text = text(format!(
++            "{FULL_NAME} ({NAME}) is a free and open-source community project\naiming at simplifying the removal of pre-installed apps on any Android device."
++        ))
++        .align_x(iced::alignment::Horizontal::Center);
++
++        let descr_container = container(
++            column![edition_badge, about_text]
++                .spacing(14)
++                .align_x(Alignment::Center),
++        )
++        .width(Length::Fill)
++        .center_x(Length::Fill)
++        .padding([28, 32])
++        .style(style::Container::Frame);
+ 
+         let date = last_modified_date(CACHE_DIR.join(LIST_FNAME));
+         let uad_list_text =
+@@ -133,7 +143,7 @@ impl About {
+         let update_container = container(update_column)
+             .width(Length::Fill)
+             .center_x(Length::Fill)
+-            .padding(10)
++            .padding([22, 24])
+             .style(style::Container::Frame);
+ 
+         let website_btn =
+@@ -168,7 +178,6 @@ impl About {
+         container(content)
+             .width(Length::Fill)
+             .height(Length::Fill)
+-            .padding(10)
+             .into()
+     }
+ }
+diff --git a/crates/uad-gui/src/views/list.rs b/crates/uad-gui/src/views/list.rs
+index 2fbb334..77fc3bf 100644
+--- a/crates/uad-gui/src/views/list.rs
++++ b/crates/uad-gui/src/views/list.rs
+@@ -300,7 +300,7 @@ impl List {
+         )
+         .width(150);
+ 
+-        row![
++        let toolbar = row![
+             col_sel_all,
+             search_packages,
+             user_picklist,
+@@ -310,14 +310,13 @@ impl List {
+         ]
+         .width(Length::Fill)
+         .align_y(Alignment::Center)
+-        .spacing(6)
+-        .padding(iced::Padding {
+-            top: 0.0,
+-            right: 16.0,
+-            bottom: 0.0,
+-            left: 0.0,
+-        })
+-        .into()
++        .spacing(8);
++
++        container(toolbar)
++            .width(Length::Fill)
++            .padding([8, 12])
++            .style(style::Container::Frame)
++            .into()
+     }
+ 
+     #[allow(
+@@ -332,7 +331,7 @@ impl List {
+         let packages = self
+             .filtered_packages
+             .iter()
+-            .fold(column![].spacing(6), |col, &i| {
++            .fold(column![].spacing(8), |col, &i| {
+                 col.push(
+                     self.phone_packages[self.selected_user.unwrap_or_default().index][i]
+                         .view(settings, selected_device)
+@@ -349,7 +348,7 @@ impl List {
+                 .style(style::Scrollable::Description);
+ 
+         let description_panel = container(description_scroll)
+-            .padding(6)
++            .padding(12)
+             .height(Length::FillPortion(2))
+             .width(Length::Fill)
+             .style(style::Container::Frame);
+@@ -467,7 +466,7 @@ impl List {
+ 
+         if self.selection_modal {
+             return Modal::new(
+-                content.padding(10),
++                content,
+                 self.apply_selection_modal(
+                     selected_device,
+                     settings,
+@@ -503,10 +502,10 @@ impl List {
+             let ctn = container(column![title, text_box, file_row, modal_btn_row])
+                 .height(Length::Shrink)
+                 .width(500)
+-                .padding(10)
+-                .style(style::Container::Frame);
++                .padding(18)
++                .style(style::Container::ModalGlass);
+ 
+-            return Modal::new(content.padding(10), ctn)
++            return Modal::new(content, ctn)
+                 .on_blur(Message::ModalHide)
+                 .into();
+         }
+@@ -514,7 +513,7 @@ impl List {
+         if let Some(err) = &self.error_modal {
+             error_view(err, content, self.copy_confirmation).into()
+         } else {
+-            container(content).height(Length::Fill).padding(10).into()
++            container(content).height(Length::Fill).into()
+         }
+     }
+ 
+@@ -735,7 +734,8 @@ impl List {
+         .width(900)
+         .height(Length::Shrink)
+         .max_height(700)
+-        .style(style::Container::Background)
++        .padding(14)
++        .style(style::Container::ModalGlass)
+         .into()
+     }
+ 
+@@ -1428,8 +1428,8 @@ fn error_view<'a>(
+     let ctn = container(column![title_ctn, text_box, modal_btn_row])
+         .height(Length::Shrink)
+         .max_height(700)
+-        .padding(10)
+-        .style(style::Container::Frame);
++        .padding(18)
++        .style(style::Container::ModalGlass);
+ 
+     Modal::new(content, ctn).on_blur(Message::ModalHide)
+ }
+@@ -1439,22 +1439,36 @@ fn waiting_view<'a>(
+     btn: Option<button::Button<'a, Message, Theme, Renderer>>,
+     text_style: impl Fn(&Theme) -> iced::widget::text::Style + 'a,
+ ) -> Element<'a, Message, Theme, Renderer> {
++    let badge = container(text("CAFFEINATED  •  LIQUID GLASS").size(12))
++        .padding([5, 14])
++        .style(style::Container::Badge);
++
+     let col = column![]
+-        .spacing(10)
++        .spacing(16)
+         .align_x(Alignment::Center)
+-        .push(text(displayed_text.to_string()).style(text_style).size(20));
++        .push(badge)
++        .push(
++            text(displayed_text.to_string())
++                .style(text_style)
++                .size(21)
++                .align_x(alignment::Horizontal::Center),
++        );
+ 
+     let col = match btn {
+-        Some(btn) => col.push(btn.style(style::Button::Primary).padding([5, 10])),
++        Some(btn) => col.push(btn.style(style::Button::Primary).padding([9, 20])),
+         None => col,
+     };
+ 
+-    container(col)
++    let card = container(col)
++        .padding([40, 56])
++        .max_width(640)
++        .style(style::Container::Frame);
++
++    container(card)
+         .width(Length::Fill)
+         .height(Length::Fill)
+         .center_y(Length::Fill)
+         .center_x(Length::Fill)
+-        .style(style::Container::Frame)
+         .into()
+ }
+ 
+diff --git a/crates/uad-gui/src/views/settings.rs b/crates/uad-gui/src/views/settings.rs
+index 43048e0..ad31ba1 100644
+--- a/crates/uad-gui/src/views/settings.rs
++++ b/crates/uad-gui/src/views/settings.rs
+@@ -353,7 +353,6 @@ impl Settings {
+         }
+ 
+         container(scrollable(content))
+-            .padding(10)
+             .width(Length::Fill)
+             .height(Length::Fill)
+             .into()
+@@ -361,17 +360,17 @@ impl Settings {
+ 
+     fn build_no_device_content(&self) -> Element<'_, Message, Theme, Renderer> {
+         column![
+-            text("Theme").size(26),
++            text("Theme").size(20),
+             self.theme_container(),
+-            text("General").size(26),
++            text("General").size(20),
+             self.general_container(),
+-            text("Current device").size(26),
++            text("Current device").size(20),
+             Self::no_device_container(),
+-            text("Backup / Restore").size(26),
++            text("Backup / Restore").size(20),
+             Self::no_device_container(),
+         ]
+         .width(Length::Fill)
+-        .spacing(20)
++        .spacing(14)
+         .into()
+     }
+ 
+@@ -381,18 +380,18 @@ impl Settings {
+         apps_view: &AppsView,
+     ) -> Element<'_, Message, Theme, Renderer> {
+         column![
+-            text("Theme").size(26),
++            text("Theme").size(20),
+             self.theme_container(),
+-            text("General").size(26),
++            text("General").size(20),
+             self.general_container(),
+-            text("Current device").size(26),
++            text("Current device").size(20),
+             Self::warning_container(phone),
+             self.device_specific_container(phone),
+-            text("Backup / Restore").size(26),
++            text("Backup / Restore").size(20),
+             self.backup_restore_container(phone, apps_view),
+         ]
+         .width(Length::Fill)
+-        .spacing(20)
++        .spacing(14)
+         .into()
+     }
+ 
+@@ -412,7 +411,7 @@ impl Settings {
+             });
+ 
+         container(radio_btn_theme)
+-            .padding(10)
++            .padding([16, 20])
+             .width(Length::Fill)
+             .height(Length::Shrink)
+             .style(style::Container::Frame)
+@@ -455,9 +454,9 @@ impl Settings {
+                 choose_backup_row,
+                 choose_backup_descr,
+             ]
+-            .spacing(10),
++            .spacing(12),
+         )
+-        .padding(10)
++        .padding([16, 20])
+         .width(Length::Fill)
+         .height(Length::Shrink)
+         .style(style::Container::Frame)
+@@ -549,9 +548,9 @@ impl Settings {
+                 disable_setting_row,
+                 disable_mode_descr,
+             ]
+-            .spacing(10),
++            .spacing(12),
+         )
+-        .padding(10)
++        .padding([16, 20])
+         .width(Length::Fill)
+         .height(Length::Shrink)
+         .style(style::Container::Frame)
+@@ -636,8 +635,8 @@ impl Settings {
+         .spacing(10)
+         .align_y(Alignment::Center);
+ 
+-        container(column![backup_row, restore_row, export_row].spacing(10))
+-            .padding(10)
++        container(column![backup_row, restore_row, export_row].spacing(12))
++            .padding([16, 20])
+             .width(Length::Fill)
+             .height(Length::Shrink)
+             .style(style::Container::Frame)
+@@ -646,7 +645,7 @@ impl Settings {
+ 
+     fn no_device_container() -> Element<'static, Message, Theme, Renderer> {
+         container(text("No device detected").style(style::Text::Danger))
+-            .padding(10)
++            .padding([16, 20])
+             .width(Length::Fill)
+             .style(style::Container::BorderedFrame)
+             .into()
+@@ -685,11 +684,11 @@ impl Settings {
+         let ctn = container(column![title, text_box, file_row, modal_btn_row])
+             .height(Length::Shrink)
+             .width(500)
+-            .padding(10)
+-            .style(style::Container::Frame);
++            .padding(18)
++            .style(style::Container::ModalGlass);
+ 
+         let padded_content: Element<'a, Message, Theme, Renderer> =
+-            container(content).padding(10).into();
++            container(content).into();
+ 
+         Modal::new(padded_content, ctn)
+             .on_blur(Message::ModalHide)
+diff --git a/crates/uad-gui/src/widgets/modal.rs b/crates/uad-gui/src/widgets/modal.rs
+index 86278a7..79c7324 100644
+--- a/crates/uad-gui/src/widgets/modal.rs
++++ b/crates/uad-gui/src/widgets/modal.rs
+@@ -237,7 +237,7 @@ where
+                 ..renderer::Quad::default()
+             },
+             Color {
+-                a: 0.80,
++                a: 0.58,
+                 ..Color::BLACK
+             },
+         );
+diff --git a/crates/uad-gui/src/widgets/navigation_menu.rs b/crates/uad-gui/src/widgets/navigation_menu.rs
+index d26f1b4..ec4b2a8 100644
+--- a/crates/uad-gui/src/widgets/navigation_menu.rs
++++ b/crates/uad-gui/src/widgets/navigation_menu.rs
+@@ -49,19 +49,24 @@ pub fn nav_menu<'a>(
+     .style(style::Container::Tooltip)
+     .gap(4);
+ 
+-    let uad_version_text = if let Some(r) = &self_update_state.latest_release {
+-        match self_update_state.status {
+-            SelfUpdateStatus::Failed => text(format!("Failed to update to {}", r.tag_name)),
+-            SelfUpdateStatus::Checking => text(SelfUpdateStatus::Checking.to_string()),
+-            SelfUpdateStatus::Done => text(format!(
+-                "Update available: {} -> {}",
+-                env!("CARGO_PKG_VERSION"),
+-                r.tag_name
+-            )),
+-            SelfUpdateStatus::Updating => text("Updating please wait..."),
+-        }
+-    } else {
+-        text(format!("v{}", env!("CARGO_PKG_VERSION")))
++    let uad_version_text = {
++        let label = if let Some(r) = &self_update_state.latest_release {
++            match self_update_state.status {
++                SelfUpdateStatus::Failed => format!("Failed to update to {}", r.tag_name),
++                SelfUpdateStatus::Checking => SelfUpdateStatus::Checking.to_string(),
++                SelfUpdateStatus::Done => format!(
++                    "Update available: {} -> {}",
++                    env!("CARGO_PKG_VERSION"),
++                    r.tag_name
++                ),
++                SelfUpdateStatus::Updating => "Updating please wait...".to_string(),
++            }
++        } else {
++            format!("Caffeinated  v{}", env!("CARGO_PKG_VERSION"))
++        };
++        container(text(label).size(13))
++            .padding([5, 11])
++            .style(style::Container::Badge)
+     };
+ 
+     let update_btn = if self_update_state.latest_release.is_some() {
+@@ -98,8 +103,10 @@ pub fn nav_menu<'a>(
+         .gap(4);
+ 
+     let device_list_text = match apps_view.loading_state {
+-        ListLoadingState::FindingPhones => text("Finding connected devices..."),
+-        _ => text("No devices/emulators found"),
++        ListLoadingState::FindingPhones => {
++            text("Finding connected devices...").style(style::Text::Commentary)
++        }
++        _ => text("No devices/emulators found").style(style::Text::Commentary),
+     };
+ 
+     let row = match selected_device {
+@@ -135,7 +142,7 @@ pub fn nav_menu<'a>(
+ 
+     container(row)
+         .width(Length::Fill)
+-        .padding(10)
+-        .style(style::Container::Frame)
++        .padding([10, 14])
++        .style(style::Container::GlassBar)
+         .into()
+ }
+diff --git a/crates/uad-gui/src/widgets/package_row.rs b/crates/uad-gui/src/widgets/package_row.rs
+index 9c9c1cd..1076e3c 100644
+--- a/crates/uad-gui/src/widgets/package_row.rs
++++ b/crates/uad-gui/src/widgets/package_row.rs
+@@ -128,10 +128,10 @@ impl PackageRow {
+                     text(&self.name).width(Length::FillPortion(8)),
+                     action_btn.style(button_style)
+                 ]
+-                .spacing(8)
++                .spacing(12)
+                 .align_y(Alignment::Center)
+             )
+-            .padding(8)
++            .padding([10, 14])
+             .style(if self.current {
+                 style::Button::SelectedPackage
+             } else {
+@@ -139,7 +139,7 @@ impl PackageRow {
+             })
+             .width(Length::Fill)
+             .on_press(Message::PackagePressed),
+-            Space::new().width(Length::Fixed(15.0))
++            Space::new().width(Length::Fixed(10.0))
+         ]
+         .align_y(Alignment::Center)
+         .into()

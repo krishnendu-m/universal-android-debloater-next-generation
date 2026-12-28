@@ -58,14 +58,14 @@ jobs:
                 fi
                 exit 1
               fi
-              echo "Resolving README.md conflict by re-applying FORK_NOTICE.md above upstream/main:README.md..."
+              echo "Resolving README.md conflict by re-applying FORK_README_HEADER.md above upstream/main:README.md..."
             fi
 
-            # Always rebuild README.md from FORK_NOTICE.md + upstream/main:README.md
-            # so the fork notice stays intact even when upstream updates README.md cleanly.
-            if [ -f FORK_NOTICE.md ]; then
+            # Always rebuild README.md from FORK_README_HEADER.md + upstream/main:README.md
+            # so the fork banner stays intact even when upstream updates README.md cleanly.
+            if [ -f FORK_README_HEADER.md ]; then
               {
-                cat FORK_NOTICE.md
+                cat FORK_README_HEADER.md
                 printf '\n---\n\n'
                 git show upstream/main:README.md
               } > README.md
@@ -80,10 +80,10 @@ jobs:
 
           RELEASE_TAG=$(printf '%s\n' "$NEW_TAGS" | grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+' | tail -n 1 || true)
           if [ -n "$RELEASE_TAG" ]; then
-            echo "Triggering AppImage build for tag $RELEASE_TAG"
+            echo "Triggering dual AppImage build for tag $RELEASE_TAG"
             gh workflow run build-appimage.yml --ref main -f tag="$RELEASE_TAG"
           elif [ "$UPSTREAM_NEW" -gt 0 ]; then
-            echo "Triggering AppImage build for main"
+            echo "Triggering dual AppImage build for main"
             gh workflow run build-appimage.yml --ref main
           else
             echo "Only non-release tags changed; skipping AppImage build."

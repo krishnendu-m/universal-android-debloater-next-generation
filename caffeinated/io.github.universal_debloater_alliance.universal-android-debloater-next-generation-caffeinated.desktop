@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=UAD-ng Caffeinated
+Comment=Manage unwanted apps on non-rooted Android devices (Liquid Glass UI edition)
+Exec=uad-ng
+Icon=io.github.universal_debloater_alliance.universal-android-debloater-next-generation-caffeinated
+StartupWMClass=io.github.universal_debloater_alliance.universal-android-debloater-next-generation-caffeinated
+Terminal=false
+Categories=Utility;
+Keywords=Android;ADB;Debloat;Caffeinated;LiquidGlass;
